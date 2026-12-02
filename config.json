@@ -9,7 +9,7 @@
         }
     ],
     "description": "Enhanced navigation of events and arms on data entry forms, and on the \"Add / Edit Records\" page and \"Record Status Dashboard\" page in multi-arm projects.<br><br>Configuration options (all disabled by default):<ul><li>Show event change popover button next to event name on data entry forms?</li><li>Display buttons for navigating between arms for current record on the Record Home page? (Affects multi-arm projects only.)</li><li>Control the arms available for a record based on a comma separated list produced by a @CALCTEXT action-tag.</li><li>Make first arm the primary arm? (Records must exist in first arm before being added to others.<br>(Affects multi-arm projects only.)</li></ul>",
-    "framework-version": 14,
+    "framework-version": 17,
     "project-settings": [
         {
             "key": "desc1",

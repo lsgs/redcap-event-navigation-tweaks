@@ -10,10 +10,18 @@ use ExternalModules\AbstractExternalModule;
 
 class EventNavigationTweaks extends AbstractExternalModule
 {
+    const LAYOUT_ARMS_PER_ROW = 4;
+    const CLASS_CURRENT = 'success';
+    const CLASS_HAS_DATA = 'primary';
+    const CLASS_NO_DATA = 'secondary';
+    const ICON_CURRENT = '<i class="fa-solid fa-arrow-down"></i>';
+    const ICON_HAS_DATA = '<i class="fa-solid fa-square-up-right"></i>';
+    const ICON_NO_DATA = '<i class="fa-solid fa-plus"></i>';
+
         public function redcap_data_entry_form_top($project_id, $record, $instrument, $event_id, $group_id, $repeat_instance) {
                 global $Proj, $lang;
                 if (!\REDCap::isLongitudinal()) { return; }
-                if( !$this->framework->getProjectSetting('data-entry-form-event-nav') ) { return; }
+                if( !$this->getProjectSetting('data-entry-form-event-nav') ) { return; }
                 
                 $popoverContent = $this->makeEventNavPopoverContent($instrument);
                 
@@ -170,32 +178,60 @@ class EventNavigationTweaks extends AbstractExternalModule
         
         /**
          * Multi-Arm Projects Add/Edit Records page
-         * - Hide arm selection dropdown lists.
-         * - Remove reference to "on arm selected" from Add button label
+         * - Check module setting making first arm primary.
+         * - When so, change "Add new record button" (or text field) to always point to first arm
          */
         protected function includeAddEditRecordsPageContent() {
-                global $Proj, $lang;
-                if( !$this->framework->getProjectSetting('primary-arm') ) { return; }
-                // hide arm selection dropdown lists 
-                // select/enter record in first arm only
-                ?>
-                <style type="text/css">
-                    #arm_name, #arm_name_newid { display: none; }
-                </style>
-                <?php
-                if ($Proj->project['auto_inc_set']) {
-                        ?>
-                        <script type="text/javascript">
-                            $(document).ready(function() {
-                                // change "+ Add new record for the arm selected above"
-                                // to just "+ Add new record"
-                                var newLbl = '<i class="fas fa-plus"></i> <?php echo js_escape($lang['data_entry_46']); ?>';
-                                var addBtn = $('button:contains("<?php echo js_escape($lang['data_entry_46']); ?>")');
-                                addBtn.html(newLbl);
-                            });
-                        </script>
-                        <?php
-                }
+            global $Proj, $lang, $user_rights;
+            if( !$this->getProjectSetting('primary-arm') ) { return; }
+            
+            // if user cannot create records then no change
+            if (!isset($user_rights) || $user_rights['record_create']!=1) return;
+
+            if (!$Proj->multiple_arms) return;
+
+            // tweak the "add" button or text box
+            $firstArmName = \REDCap::filterHtml($Proj->firstArmName);
+            $firstArmNum = intval($Proj->firstArmNum);
+            $add_text = \RCView::tt('data_entry_46'); // "Add new record for the arm selected above" -> "Add new record - Arm 1: Base"
+            $arm_text = \RCView::tt('global_08');
+            $input_label = "$arm_text $firstArmNum: $firstArmName";
+            $btn_label = "$add_text - $input_label";
+            $auto_inc = intval($Proj->project['auto_inc_set']);
+            if (!$auto_inc) {
+                ?><style type="text/css">#arm_name_newid { display: none; }</style><?php
+            }
+            ?>
+            <script type="text/javascript">
+                // Event Navigation Tweaks
+                $(document).ready(function() {
+                    const auto_inc = <?= $auto_inc ?>;
+                    const firstArm = <?= $firstArmNum ?>;
+                    if (auto_inc) {
+                        // auto-numbered records - "+ Add new" button
+                        // change "+ Add new record for the arm selected above" to "+ Add new record - Arm 1: Base"
+                        const newLbl = '<?= \js_escape($btn_label) ?>';
+                        const addBtn = $('span[data-rc-lang="data_entry_533"]').parent('button');
+                        $('span[data-rc-lang="data_entry_533"]').replaceWith(newLbl)
+                        $(addBtn).remove('click');
+                        $(addBtn).removeAttr('onclick');
+                        $(addBtn).on('click', function(){
+                            window.location.href=app_path_webroot+page+'?pid='+pid+'&id=1&auto=1&arm='+firstArm;return false;
+                        });
+
+                    } else {
+                        // manual record id - text entry
+                        // force selection of first arm once the select is written to the page 
+                        $('#inputString').after(' <span><?= $input_label ?></span>');
+                        setInterval(function() {
+                            if ($('#arm_name_newid')) {
+                                $('#arm_name_newid').val(firstArm).trigger('change');//.hide();
+                            }
+                        }, 100);
+                    }
+                });
+            </script>
+            <?php
         }
         
         /**
@@ -205,7 +241,7 @@ class EventNavigationTweaks extends AbstractExternalModule
         protected function includeDashboardPageContent() {
                 global $Proj, $lang;
                 $currentArm = getArm();
-                if( $this->framework->getProjectSetting('primary-arm') &&
+                if( $this->getProjectSetting('primary-arm') &&
                     $currentArm != $Proj->firstArmNum ) {
                         // hide new record option if not first arm
                         ?>
@@ -231,142 +267,204 @@ class EventNavigationTweaks extends AbstractExternalModule
          * - Include arm navigation bar.
          */
         protected function includeRecordHomePageContent() {
-                global $Proj, $lang;
-                if( !$this->framework->getProjectSetting('record-home-arm-nav') ) { return; }
+                if( !$this->getProjectSetting('record-home-arm-nav') ) { return; }
+                global $lang;
+                $lang['grid_37'] .= '<span class="em-event-nav-hide-parent"></span>'; // inject this id so can reliably find parent p.red
                 echo $this->makeArmNavBar();
                 ?>
+                <!-- Event Navigation Tweaks -->
                 <style type="text/css">
-                    p.red { display: none; }
+                    p.red[style*="max-width:580px;"] { display: none !important; }
                     #armnav { display: none; margin: 0; max-width: 800px; }
+                    #armnav .row { padding: 0.5em; }
+                    #arm-nav-title { font-size: 125%; }
+                    #arm-nav-legend { text-align: right; }
                 </style>
                 <script type="text/javascript">
                     $(document).ready(function() {
-                        $('p.red')
-                            .not(':contains("<?php echo $lang['grid_37'];?>")')
-                            .show();
+                        //$('p.red:not_contain(.em-event-nav-hide-parent)').show();
                         $('#armnav').detach().insertBefore('#record_display_name').show();
                     });
                 </script>
                 <?php
         }
 
-        protected function makeArmNavBar() {
-                global $Proj, $lang;
-                $textArm = $lang['global_08']; // "Arm"
-                $textArms = '<i class="fas fa-arrows-alt-h"></i> '.$lang['api_97'];
-                $textAdd = '<i class="fas fa-plus"></i> '.$lang['design_171']; // "Add"
-                $textView = '<i class="fas fa-list-alt"></i> '.$lang['global_84']; // "View"
-                
-                $armnav = '<div id="armnav" class="gray2 container"><div class="row">';
-                $armnav .= '<div class="col">'
-                        . '<span style="color:#000066;font-size:16px;">'
-                        .$textArms
-                        .'</span>'
-                        .'</div>';
-                
-                $currentArmNum = getArm();
-                
-                $record = $_GET['id'];
-                $recordEvents = $this->getRecordEvents($record);
-                // MGB Code modification
-                // Add control to which Arms can be displayed
-                $standardMode = false;
-                if(is_null($this->getSubSettings("display-conditions")[0]["display-arms"])) {
-                    $standardMode = true;
-                } else {
-                    $armnav = $this->armControl($record, $textArms,$Proj,$recordEvents,$textView,$textArm,$textAdd,$currentArmNum);
-                }
-                if(!$standardMode){
-                    return \REDCap::filterHtml($armnav);
-                }
-                // End of MGB Code modification
-                foreach ($Proj->events as $armNum => $armAttr) {
-                        $breakAfterThis = false;
-                        $armnav .= '<div class="col">';
-                        
-                        // is record present in any of this arm's events?
-                        if (count(array_intersect($recordEvents, array_keys($armAttr['events'])))> 0 ) {
-                                $btnClass = "btn-primaryrc";
-                                $btnLbl = "$textView $textArm $armNum: {$armAttr['name']}";
-                        } else {
-                                $btnClass = "btn-success";
-                                $btnLbl = "$textAdd $textArm $armNum: {$armAttr['name']}";
-                                
-                                // if limiting record creation to first arm only
-                                // and record does not yet exist in first arm
-                                // then brak after this loop iteration
-                                if ($this->framework->getProjectSetting('primary-arm') &&
-                                    $armNum == $Proj->firstArmNum) {
-                                        $breakAfterThis = true;
-                                }
-                        }
-                        
-                        if ($armNum == $currentArmNum) {
-                                $btnClass = 'btn-secondary disabled'; // button disabled for current arm
-                                $btnLbl = "$textArm $armNum: {$armAttr['name']}";
-                                $btnHref = '#';
-                        } else {
-                                $btnHref = "./record_home.php?pid={$Proj->project_id}&arm=$armNum&id=$record";
-                        }
+    protected function makeArmNavBar() {
+        global $Proj;
+        $textArms = '<i class="fas fa-arrows-alt-h"></i> '.\RCView::tt('api_97');
+        
+        $legendCurrent = '<span class="badge badge-'.self::CLASS_CURRENT.' mx-1 px-2">Current Arm</span>';
+        $legendData = '<span class="badge badge-'.self::CLASS_HAS_DATA.' mx-1 px-2">Arm Contains Data</span>';
+        $legendNoData = '<span class="badge badge-'.self::CLASS_NO_DATA.' mx-1 px-2">No Data in Arm</span>';
+        
+        $armnav = '<div id="armnav" class="gray2 container">';
+        $armnav .= '<div class="row">';
+        $armnav .= '<div class="col-md-6" id="arm-nav-title">'.$textArms.'</div>';
+        $armnav .= "<div class=\"col-md-6\" id=\"arm-nav-legend\">$legendCurrent $legendData $legendNoData</div>";
+        $armnav .= '</div>';
+        
+        $arms_available = $this->armControl();
 
-                        $btn = "<a class=\"btn $btnClass\" href=\"$btnHref\" style=\"color:white;\">";
-                        $btn .= $btnLbl;
-                        $btn .= '</a>';
-                        $armnav .= $btn;
-                        
-                        $armnav .= '</div>';
+        $arms_per_row = self::LAYOUT_ARMS_PER_ROW;
+        $col_class = 'col-md-'.intval(floor(12 / $arms_per_row));
 
-                        if ($breakAfterThis) { break; }
-                }
-                
-                $armnav .= '</div></div>';
-                return \REDCap::filterHtml($armnav);
+        $layout = '';
+
+        for ($a=0; $a<count($arms_available); $a++) {
+            $new_row = ($a % $arms_per_row === 0);
+            if ($new_row) {
+                $layout .= ($a > 0) ? '</div>' : '';
+                $layout .= '<div class="row">';
+            }
+            $layout .= "<div class=\"$col_class\">";
+
+            $rec = $arms_available[$a]['record'];
+            $arm = $arms_available[$a]['arm'];
+            $class = $arms_available[$a]['class'];
+            $layout .= $this->makeArmNavLink($rec, $arm, $class);
+
+            $layout .= '</div>';
+        }
+        $layout .= '</div>';
+
+        $armnav .= $layout . '</div>';
+        return \REDCap::filterHtml($armnav);
+    }
+        
+    /**
+     * Get array of event ids that the current record has data for 
+     * @return array Event ids that the current record has data for 
+     */
+    protected function getRecordEvents($record) {
+        global $Proj;
+        $recordData = \REDCap::getData(array(
+            'return_format' => 'array',
+            'records' => $record,
+            'fields' => $Proj->table_pk
+        ));
+        
+        $events = array();
+        if (array_key_exists($record, $recordData)) {
+            $events = array_keys($recordData[$record]);
+
+            if (array_key_exists('repeat_instances', $events)) {
+                $events_rpt = array_keys($recordData[$record]['repeat_instances']);
+                $events = array_merge($events, $events_rpt);
+                unset($events['repeat_instances']);
+                $events = array_unique($events);
+            }
+        }
+        return $events;
+    }
+
+    // get arms to show, with status info for links
+    protected function armControl(): array
+    {
+        global $Proj;
+
+        $pk_field = \REDCap::getRecordIdField();
+        $primary_arm = $this->getProjectSetting('primary-arm');
+        $always_arms_ids = $this->getProjectSetting('on-demand-arm-names') ?? array(0 => null); // array(0 => null) is default setting value
+        $display_arms_fields = $this->getProjectSetting('display-arms') ?? array(0 => null);
+        $display_arms_events = $this->getProjectSetting('corresponding-event') ?? array(0 => null);
+
+        $display_arms_fields = (count($display_arms_fields)===1 && is_null($display_arms_fields[0])) ? array() : $display_arms_fields;
+        $display_arms_events = (count($display_arms_events)===1 && is_null($display_arms_events[0])) ? array() : $display_arms_events;
+        
+        $currentArmNum = getArm();
+        $record = $this->escape($_GET['id']);
+        $recordEvents = $this->getRecordEvents($record);
+
+        // if this is a new record and we're using the "primary-arm" option then show only primary arm
+        if ($primary_arm && count($recordEvents)===0) {
+            return array(
+                array(
+                    'record' => "$record",
+                    'arm' => "$currentArmNum",
+                    'class' => self::CLASS_CURRENT
+                )
+            );
+        }
+
+        // show arms where data present, or set to be always shown, or where calc indicates enabled
+        $show_arms = array();
+        foreach ($Proj->events as $arm_num => $arm_attrs) {
+            $arm_id = $arm_attrs['id'];
+            if (in_array($arm_id, $always_arms_ids)) {
+                $show_arms[] = $arm_num;
+            }
+        }
+
+        $allowed_arm_calc_data = \REDCap::getData(array(
+            'return_format' => 'array',
+            'records' => $record,
+            'fields' => array_merge(array($pk_field), $display_arms_fields)
+        ));
+
+        foreach ($display_arms_fields as $idx => $calc_field) {
+            $evt_id = (isset($display_arms_events[$idx])) ? $display_arms_events[$idx] : $Proj->firstEventId;
+            if (isset($allowed_arm_calc_data[$record]) && isset($allowed_arm_calc_data[$record][$evt_id]) && isset($allowed_arm_calc_data[$record][$evt_id][$calc_field])) {
+                $calc_result_string = $allowed_arm_calc_data[$record][$evt_id][$calc_field];
+                $show_arms = array_merge($show_arms, explode(',',$calc_result_string));
+            }            
+        }
+
+        $arm_links = array();
+        foreach ($Proj->events as $arm_num => $arm_attrs) {
+            $arm_id = $arm_attrs['id'];
+            $arm_event_ids = array_keys($arm_attrs['events']);
+            $has_data = count(array_intersect($arm_event_ids, $recordEvents));
+
+            if ($has_data) {
+                $arm_links[] = array(
+                    'record' => "$record",
+                    'arm' => "$arm_num",
+                    'class' => ($currentArmNum == $arm_num) ? self::CLASS_CURRENT : self::CLASS_HAS_DATA
+                );
+            } else if (in_array($arm_num, $show_arms)) {
+                $arm_links[] = array(
+                    'record' => "$record",
+                    'arm' => "$arm_num",
+                    'class' => ($currentArmNum == $arm_num) ? self::CLASS_CURRENT : self::CLASS_NO_DATA
+                );
+            }
+        }
+
+        return $arm_links;
+    }
+
+    protected function makeArmNavLink(string $rec, string $arm, string $class): string {
+        global $Proj;
+        $textArm = \RCView::tt('global_08'); // "Arm"
+        $disabled = '';
+        $href = '#';
+
+        if ($class == self::CLASS_CURRENT) {
+            $disabled = ' disabled" aria-disabled="true';
+            $icon = self::ICON_CURRENT;
+        } else {
+            $icon = ($class == self::CLASS_HAS_DATA) ? self::ICON_HAS_DATA : self::ICON_NO_DATA;
+            $href = "./record_home.php?pid={$Proj->project_id}&arm=$arm&id=$rec";
         }
         
-        /**
-         * Get array of event ids that the current record has data for 
-         * @return array Event ids that the current record has data for 
-         */
-        protected function getRecordEvents($record) {
-                global $Proj;
-                $recordData = \REDCap::getData(array(
-                    'return_format' => 'array',
-                    'records' => $record,
-                    'fields' => $Proj->table_pk
-                ));
-                
-                $events = array();
-                if (array_key_exists($record, $recordData)) {
-                        foreach (array_keys($recordData[$record]) as $eventId) {
-                                if (is_numeric($eventId)) { $events[] = $eventId; }
-                        }
-                }
-                return $events;
-        }
+        $arm_name = $this->escape($Proj->events[$arm]['name']);
+        $btn = "<a class=\"btn btn-sm btn-$class ent-arm-link $disabled\" href=\"$href\" style=\"color:white;\">";
+        $btn .= "$icon $textArm $arm: $arm_name";
+        $btn .= '</a>';
 
-    // MGB Code modification
-    protected function armControl($record, $textArms,$Proj,$recordEvents,$textView,$textArm,$textAdd,$currentArmNum)
-    {
-        $triggerField = $this->framework->getProjectSetting('display-arms');
-
+        return $btn;
+    }
+/*
         $params = [
             'return_format' => 'array',
             'records' => $record,
-            'fields' => $triggerField
+            'fields' => array($pk_field, $display_arms)
         ];
 
-        $res = \REDCap::getData($params);
-        $armnav = '<div id="armnav" class="container"><div class="row"> <div class="col text-right">';
-
-        $armnav .= "</div></div><div class=\"gray2 row\">";
-        $armnav .= '<div class="col-2">'
-            . '<span style="color:#000066;font-size:16px;">'
-            . $textArms
-            . '</span>'
-            . '</div><div class="col-10">';
+        $record_data = \REDCap::getData($params);
 
         foreach ($triggerField as $key => $placeholder) {
-            $triggerFieldValues[$key] = $res[$record][$this->framework->getProjectSetting('corresponding-event')[$key]][$triggerField[$key]];
+            $triggerFieldValues[$key] = $res[$record][$this->getProjectSetting('corresponding-event')[$key]][$triggerField[$key]];
         }
 
         $listOfArms = $this->genArmListBucket($Proj);
@@ -392,7 +490,7 @@ class EventNavigationTweaks extends AbstractExternalModule
                         // if limiting record creation to first arm only
                         // and record does not yet exist in first arm
                         // then break after this loop iteration
-                        if ($this->framework->getProjectSetting('primary-arm') &&
+                        if ($this->getProjectSetting('primary-arm') &&
                             $armNum == $Proj->firstArmNum) {
                             $breakAfterThis = true;
                         }
@@ -418,7 +516,7 @@ class EventNavigationTweaks extends AbstractExternalModule
             }
 
             // Add the study arms configured as on-demand (that is, study arms available by default).
-            $selectedArmsIDs = $this->framework->getProjectSetting('on-demand-arm-names');
+            $selectedArmsIDs = $this->getProjectSetting('on-demand-arm-names');
             foreach ($Proj->events as $armNum => $armAttr) {
                 // Add control to which arms are displayed
                 if (in_array($armAttr['id'], $selectedArmsIDs) && $listOfArms[$armNum] == FALSE) {
@@ -438,7 +536,7 @@ class EventNavigationTweaks extends AbstractExternalModule
                         // if limiting record creation to first arm only
                         // and record does not yet exist in first arm
                         // then break after this loop iteration
-                        if ($this->framework->getProjectSetting('primary-arm') &&
+                        if ($this->getProjectSetting('primary-arm') &&
                             $armNum == $Proj->firstArmNum) {
                             $breakAfterThis = true;
                         }
@@ -474,14 +572,5 @@ class EventNavigationTweaks extends AbstractExternalModule
         }
 
         return $armnav .= '</div></div></div>';
-    }
-    protected function genArmListBucket($Proj)
-    {
-        foreach ($Proj->events as $armNum => $armAttr) {
-            $armsListBucket[$armNum] = FALSE;
-        }
-        return $armsListBucket;
-    }
-    // End of MGB Code modification
-    
+    }*/
 }
